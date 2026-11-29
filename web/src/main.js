@@ -227,10 +227,29 @@ function placeCrown(t,i,down){
   // Spanish moss strands under crowns standing in a park or square (data: D.mo). Generic look, not a species survey.
   const s0=t.mi?t.mi[i]:-1;if(s0<0)return;
   for(let j=0;j<MOSS_N;j++){const h=((i*31+j*17)*2654435761>>>0)/4294967296,a=i*2.4+j*6.2832/MOSS_N+h,rho=r*(.4+.45*h);
-    const top=base+.9*sy*(rho/r)-.2,L=Math.max(.6,Math.min(1.3+h*2.4,top-.6));
-    if(down)t.ms.setMatrixAt(s0+j,ZERO);else{dummy.position.set(x+Math.cos(a)*rho,top,z+Math.sin(a)*rho);dummy.rotation.set(0,a,0);dummy.scale.set(.5+h*.6,L,.2+h*.25);dummy.updateMatrix();t.ms.setMatrixAt(s0+j,dummy.matrix)}}
+    const top=base+.9*sy*(rho/r)-.15,L=Math.max(.8,Math.min(1.8+h*2.6,top-.5));
+    if(down)t.ms.setMatrixAt(s0+j,ZERO);else{dummy.position.set(x+Math.cos(a)*rho,top,z+Math.sin(a)*rho);dummy.rotation.set(0,a,0);dummy.scale.set(1.1+h*.9,L,1.1+h*.9);dummy.updateMatrix();t.ms.setMatrixAt(s0+j,dummy.matrix)}}
   dummy.rotation.set(0,0,0);t.ms.instanceMatrix.needsUpdate=true}
-const MOSS_N=7,mossGeo=()=>new THREE.ConeGeometry(1,1,4,1,true).rotateX(Math.PI).translate(0,-.5,0);
+// A moss tuft = two crossed vertical cards hanging from y=0 to y=-1 (uv.y 1 at the top, 0 at the bottom). The card
+// edges bow outward a little going down. The fragment shader cuts each card into thin wavy strands that thin out
+// towards the bottom, so it reads as a draped curtain instead of a solid cone. 12 triangles per tuft.
+const MOSS_N=5,mossGeo=()=>{const a=new THREE.PlaneGeometry(1,1,1,3).translate(0,-.5,0),b=a.clone().rotateY(Math.PI/2),g=new THREE.BufferGeometry();
+  const P=[],U=[],I=[];let o=0;for(const q of [a,b]){const p=q.attributes.position,u=q.attributes.uv;
+    for(let i=0;i<p.count;i++){const y=p.getY(i),k=1-.35*y;P.push(p.getX(i)*k,y,p.getZ(i)*k);U.push(u.getX(i),u.getY(i))}
+    for(const i of q.index.array)I.push(i+o);o+=p.count}
+  g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));g.setIndex(I);g.computeVertexNormals();return g},
+mossMaterial=()=>{const m=new THREE.MeshLambertMaterial({color:0x9fa98f,side:THREE.DoubleSide});
+  m.onBeforeCompile=sh=>{
+    sh.vertexShader='varying vec2 vMoss;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvMoss=uv;');
+    sh.fragmentShader='varying vec2 vMoss;\nfloat mh(float x){return fract(sin(x*91.7)*43758.5453);}\n'+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+float d=1.-vMoss.y,x=vMoss.x*15.+sin(d*6.+vMoss.x*9.)*.55,id=floor(x),f=fract(x)-.5;
+float len=.45+.55*mh(id);                           // each strand ends at its own length
+float w=.42*(1.-d*.45);                              // strands get thinner going down
+bool far=fwidth(x)>.45;                              // strands under ~2 px: draw the tuft solid instead of shimmering
+if(abs(vMoss.x-.5)>.5-d*.25)discard;                 // tuft narrows towards the bottom
+if(far?d>.55+.35*mh(floor(vMoss.x*5.)):(d>len||abs(f)>w))discard;
+diffuseColor.rgb*=mix(.78,1.12,d)*(.9+.2*mh(id+3.));`)};
+  m.customProgramCacheKey=()=>'moss-drape';return m};
 function buildCanopy(cc){
   const geo0=domeGeometry(),mat=new THREE.MeshLambertMaterial(),by=new Map();
   // Leaf clumps: brightness noise in the crown's own unit space plus a darker underside, so the 16-triangle dome
@@ -253,7 +272,7 @@ diffuseColor.rgb*=mix(.72,1.18,lf)*mix(.7,1.,smoothstep(-.6,.6,vLeaf.y));`)};
     const t={m,c,down:new Uint8Array(c.length)};
     const nm=c.reduce((a,q)=>a+(q.moss?1:0),0);
     if(nm){t.mi=new Int32Array(c.length).fill(-1);let s=0;for(let i=0;i<c.length;i++)if(c[i].moss){t.mi[i]=s;s+=MOSS_N}
-      t.ms=new THREE.InstancedMesh(mossGeoCache||(mossGeoCache=mossGeo()),mossMat||(mossMat=new THREE.MeshLambertMaterial({color:0xa7ae98,side:THREE.DoubleSide,transparent:true,opacity:.85})),s);
+      t.ms=new THREE.InstancedMesh(mossGeoCache||(mossGeoCache=mossGeo()),mossMat||(mossMat=mossMaterial()),s);
       t.ms.name='canopy';t.ms.instanceMatrix.setUsage(THREE.DynamicDrawUsage);t.ms.visible=canopyOn;scene.add(t.ms)}
     for(let i=0;i<c.length;i++)placeCrown(t,i,0);
     if(t.ms){t.ms.computeBoundingSphere();t.ms.boundingSphere.radius+=20}
