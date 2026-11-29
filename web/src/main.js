@@ -153,8 +153,55 @@ function buildGroundLayers(D){
   }
   groundFinish();
   if(D.v>=3)buildTrees(D.t);
-  if(D.cc)buildCanopy(D.cc);
+  if(D.cc){if(D.mo)for(const i of D.mo)if(D.cc[i])D.cc[i].moss=1;buildCanopy(D.cc)}
+  if(D.fn)buildFences(D.fn);
+  if(D.pr)buildProps(D.pr);
 }
+// ---------- fences and walls (OSM barrier=*, tools/build_props.py): [kind, height (0 = untagged), flat x,z...] ----------
+// Vertical double-sided ribbons. Height is the OSM height tag when present, else a typical one per kind (not measured).
+const FENCE=[[0x2b2b2d,1.2],[0xb5a993,1.7],[0x3f6a35,1.4],[0x9c917e,1]];
+function buildFences(F){
+  const P=[],C=[],c=new THREE.Color();
+  for(const [k,h0,...f] of F){const h=h0||FENCE[k][1];c.set(FENCE[k][0]);
+    for(let i=0;i+3<f.length;i+=2){const x1=f[i],z1=f[i+1],x2=f[i+2],z2=f[i+3];
+      P.push(x1,0,z1,x2,0,z2,x2,h,z2, x1,0,z1,x2,h,z2,x1,h,z1);
+      for(let v=0;v<6;v++){const m=v==2||v>=4?1:.75;C.push(c.r*m,c.g*m,c.b*m)}}}
+  if(!P.length)return;
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();
+  const m=new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
+  m.name='fences';m.castShadow=true;scene.add(m)}
+// ---------- street props at their OSM positions (tools/build_props.py): [kind, x, z, height (0 = untagged), dir (-1)] ----------
+// kind 0 street lamp, 1 bench, 2 fountain, 3 monument/memorial, 4 traffic signals, 5 bollard.
+// The models are generic stand-ins (one lamp, one bench...); only the position, and height/direction where OSM
+// tags them, are map data. Each part kind is one InstancedMesh for the whole map (a few hundred props).
+// Blasts knock props over (hidden) and rebuild stands them up again.
+let props=null;
+function buildProps(PR){
+  const box=(w,h,d,y)=>new THREE.BoxGeometry(w,h,d).translate(0,y+h/2,0),cyl=(r0,r1,h,y,s=8,open=false)=>new THREE.CylinderGeometry(r0,r1,h,s,1,open).translate(0,y+h/2,0);
+  // parts: [kind, geometry, colour, scales with height]
+  const PARTS=[
+    [0,cyl(.08,.11,3.6,0,6),0x1f2124,1],[0,box(.42,.55,.42,3.6),0xf2e2b0,1],[0,cyl(.02,.28,.18,4.15,4),0x1f2124,1],
+    [1,box(1.7,.07,.5,.42),0x6e4c32,0],[1,box(1.7,.42,.06,.5).translate(0,0,-.24),0x6e4c32,0],[1,box(1.6,.42,.4,0),0x26282b,0],
+    [2,cyl(2.6,2.8,.55,0,16,true),0xc9bfae,0],[2,cyl(2.35,2.35,.04,.53,16),0x6fa7c4,0],[2,cyl(.35,.5,1.7,0,8),0xc9bfae,0],[2,cyl(1.1,.4,.3,1.6,12),0xc9bfae,0],
+    [3,box(2.4,1.6,2.4,0),0xbfb6a6,1],[3,cyl(.01,.75,6.4,1.6,4).rotateY(Math.PI/4),0xd8d0c2,1],
+    [4,cyl(.1,.12,5.2,0,6),0x3b3d40,1],[4,box(.36,1.05,.32,4.2),0x2a2a2a,1],[4,box(.2,.2,.04,4.85).translate(0,0,.18),0xd94a3a,1],
+    [5,cyl(.12,.14,.9,0,6),0x2f3033,0]];
+  const DEF=[4.3,0,0,8,6,0]; // drawn height per kind when untagged; 0 = fixed size
+  const meshes=PARTS.map(([k,g,c])=>{const n=PR.filter(q=>q[0]===k).length;const m=new THREE.InstancedMesh(g,new THREE.MeshLambertMaterial({color:c,side:THREE.DoubleSide}),Math.max(1,n));
+    m.count=n;m.name='props';m.castShadow=true;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return m});
+  const fill=new Array(PARTS.length).fill(0),items=[];
+  PR.forEach(([k,x,z,h,dir],i)=>{
+    const sy=DEF[k]&&h?h/DEF[k]:1,ry=dir>=0?-dir*Math.PI/180:((i*2654435761>>>0)%360)*Math.PI/180;
+    dummy.position.set(x,0,z);dummy.rotation.set(0,ry,0);dummy.scale.set(1,sy,1);dummy.updateMatrix();
+    const parts=[];PARTS.forEach((p,j)=>{if(p[0]!==k)return;const m=meshes[j],s=fill[j]++;m.setMatrixAt(s,dummy.matrix);parts.push([m,s])});
+    items.push({x,z,mat:dummy.matrix.clone(),parts,down:0})});
+  for(const m of meshes)m.instanceMatrix.needsUpdate=true;
+  props={items,meshes};dummy.rotation.set(0,0,0);dummy.scale.set(1,1,1)}
+const ZERO=new THREE.Matrix4().makeScale(0,0,0);
+function setProp(it,down){it.down=down;for(const [m,s] of it.parts){m.setMatrixAt(s,down?ZERO:it.mat);m.instanceMatrix.needsUpdate=true}}
+function blastProps(x,z,r){if(props)for(const it of props.items)if(!it.down&&Math.hypot(it.x-x,it.z-z)<r)setProp(it,1)}
+function resetProps(){if(props)for(const it of props.items)if(it.down)setProp(it,0)}
 // ---------- lidar tree crowns (tools/lidar_canopy.py): [x, z, top, base, radius, r, g, b] ----------
 // crowns measured from the 2018 lidar, coloured from the 2023 aerial photo. Each is a 16-triangle dome
 // (smooth-shaded) scaled to its measured radius, top and crown base. One InstancedMesh per 400 m tile so tiles
@@ -163,7 +210,8 @@ const CAN={tiles:[],n:0};
 // ?trees=0 hides the crowns, ?trees=1 keeps them even on a slow device; otherwise they go if frames stay slow
 // after resolution and shadows have already been dropped (see adaptResolution)
 let canopyOn=qs.get('trees')!=='0';
-function setCanopy(on){canopyOn=on;for(const t of CAN.tiles)t.m.visible=on}
+function setCanopy(on){canopyOn=on;for(const t of CAN.tiles){t.m.visible=on;if(t.ms)t.ms.visible=on}}
+let mossGeoCache=null,mossMat=null;
 function domeGeometry(){ // 16 triangles; normals point out from the centre so it shades like a smooth ellipsoid
   const S=8,v=[0,1,0];for(let i=0;i<S;i++){const a=i/S*Math.PI*2;v.push(Math.cos(a),.15,Math.sin(a))}v.push(0,-.75,0);
   const idx=[];for(let i=0;i<S;i++){const a=1+i,b=1+(i+1)%S;idx.push(0,b,a,S+1,a,b)}
@@ -175,7 +223,14 @@ function placeCrown(t,i,down){
   if(down){dummy.position.set(x,.6,z);dummy.scale.set(r*.9,.5,r*.9)}else{dummy.position.set(x,base+.75*sy,z);dummy.scale.set(r,sy,r)}
   dummy.rotation.set(0,(i*1.3)%6.28,0);dummy.updateMatrix();t.m.setMatrixAt(i,dummy.matrix);
   const q=t.c[i];tmpA.setRGB(q[5]/255*1.1,q[6]/255*1.1,q[7]/255*1.1);if(down)tmpA.lerp(CHAR,.75);t.m.setColorAt(i,tmpA);
-  t.m.instanceMatrix.needsUpdate=true;t.m.instanceColor.needsUpdate=true}
+  t.m.instanceMatrix.needsUpdate=true;t.m.instanceColor.needsUpdate=true;
+  // Spanish moss strands under crowns standing in a park or square (data: D.mo). Generic look, not a species survey.
+  const s0=t.mi?t.mi[i]:-1;if(s0<0)return;
+  for(let j=0;j<MOSS_N;j++){const h=((i*31+j*17)*2654435761>>>0)/4294967296,a=i*2.4+j*6.2832/MOSS_N+h,rho=r*(.4+.45*h);
+    const top=base+.9*sy*(rho/r)-.2,L=Math.max(.6,Math.min(1.3+h*2.4,top-.6));
+    if(down)t.ms.setMatrixAt(s0+j,ZERO);else{dummy.position.set(x+Math.cos(a)*rho,top,z+Math.sin(a)*rho);dummy.rotation.set(0,a,0);dummy.scale.set(.5+h*.6,L,.2+h*.25);dummy.updateMatrix();t.ms.setMatrixAt(s0+j,dummy.matrix)}}
+  dummy.rotation.set(0,0,0);t.ms.instanceMatrix.needsUpdate=true}
+const MOSS_N=7,mossGeo=()=>new THREE.ConeGeometry(1,1,4,1,true).rotateX(Math.PI).translate(0,-.5,0);
 function buildCanopy(cc){
   const geo0=domeGeometry(),mat=new THREE.MeshLambertMaterial(),by=new Map();
   // Leaf clumps: brightness noise in the crown's own unit space plus a darker underside, so the 16-triangle dome
@@ -195,7 +250,13 @@ diffuseColor.rgb*=mix(.72,1.18,lf)*mix(.7,1.,smoothstep(-.6,.6,vLeaf.y));`)};
   for(const c of by.values()){
     const m=new THREE.InstancedMesh(geo0,mat,c.length);m.name='canopy';m.castShadow=true;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(c.length*3),3);
-    const t={m,c,down:new Uint8Array(c.length)};for(let i=0;i<c.length;i++)placeCrown(t,i,0);
+    const t={m,c,down:new Uint8Array(c.length)};
+    const nm=c.reduce((a,q)=>a+(q.moss?1:0),0);
+    if(nm){t.mi=new Int32Array(c.length).fill(-1);let s=0;for(let i=0;i<c.length;i++)if(c[i].moss){t.mi[i]=s;s+=MOSS_N}
+      t.ms=new THREE.InstancedMesh(mossGeoCache||(mossGeoCache=mossGeo()),mossMat||(mossMat=new THREE.MeshLambertMaterial({color:0xa7ae98,side:THREE.DoubleSide,transparent:true,opacity:.85})),s);
+      t.ms.name='canopy';t.ms.instanceMatrix.setUsage(THREE.DynamicDrawUsage);t.ms.visible=canopyOn;scene.add(t.ms)}
+    for(let i=0;i<c.length;i++)placeCrown(t,i,0);
+    if(t.ms){t.ms.computeBoundingSphere();t.ms.boundingSphere.radius+=20}
     m.computeBoundingSphere();m.boundingSphere.radius+=20;m.visible=canopyOn;scene.add(m);CAN.tiles.push(t);CAN.n+=c.length}
 }
 function blastCanopy(x,z,r){for(const t of CAN.tiles){const s=t.m.boundingSphere;if(Math.hypot(s.center.x-x,s.center.z-z)>s.radius+r)continue;
@@ -237,8 +298,8 @@ function placeTree(i,fall){ // fall 0 = standing, 1 = knocked flat and charred
   dummy.updateMatrix();m.setMatrixAt(s,dummy.matrix);m.setColorAt(s,fall?tmpA.copy(c).lerp(CHAR,.8):c);
   trees.trunk.instanceMatrix.needsUpdate=m.instanceMatrix.needsUpdate=m.instanceColor.needsUpdate=true;
 }
-function blastTrees(x,z,r){blastCanopy(x,z,r);if(!trees)return;for(let i=0;i<trees.n;i++)if(!trees.down[i]&&Math.hypot(trees.x[i]-x,trees.z[i]-z)<r){trees.down[i]=1;placeTree(i,1)}}
-function resetTrees(){resetCanopy();if(!trees)return;for(let i=0;i<trees.n;i++)if(trees.down[i]){trees.down[i]=0;placeTree(i,0)}}
+function blastTrees(x,z,r){blastCanopy(x,z,r);blastProps(x,z,r);if(!trees)return;for(let i=0;i<trees.n;i++)if(!trees.down[i]&&Math.hypot(trees.x[i]-x,trees.z[i]-z)<r){trees.down[i]=1;placeTree(i,1)}}
+function resetTrees(){resetCanopy();resetProps();if(!trees)return;for(let i=0;i<trees.n;i++)if(trees.down[i]){trees.down[i]=0;placeTree(i,0)}}
 const TILE=400,TILE_OFF=4000,tiles=[];let depthMat=null,aerialRoof=null,facadeGLSL='';
 const tileOf=k=>Math.floor((bZ[k]+TILE_OFF)/TILE)*1000+Math.floor((bX[k]+TILE_OFF)/TILE);
 function buildCity(D){
@@ -313,7 +374,7 @@ vec3 facade(){
   float hs=vFacW.z,per=2.6+hs*1.6,wf=.42+fract(hs*7.)*.16;  // window spacing and width per building
   float g=H>7.?4.2:3.3,fl=3.3;                              // taller ground floor on bigger buildings
   float aa=max(fwidth(u),fwidth(h))*1.2;
-  float fade=(1.-smoothstep(380.,900.,vFacD))*(1.-smoothstep(per*.12,per*.3,fwidth(u)));
+  float fade=(1.-smoothstep(380.,900.,vFacD))*(1.-smoothstep(per*.07,per*.2,fwidth(u)));
   vec3 m=vec3(1.);
   m*=mix(.86,1.,smoothstep(.0,.55,h));                      // plinth
   if(H>2.4){
@@ -705,6 +766,8 @@ fetch(import.meta.env.BASE_URL+'scad-savannah.json').then(r=>{if(!r.ok)throw new
     pick(cx,cy){const t=performance.now();const r=pickAt(cx,cy);return {ms:performance.now()-t,k:r?r.k:-2}},
     fireAt(id,x,z){weapon=id;cool[id]=0;fire(new THREE.Vector3(x,0,z),-1)},
     target(){return {x:controls.target.x,z:controls.target.z}},
+    view(px,py,pz,tx,ty,tz){fly=null;camera.position.set(px,py,pz);controls.target.set(tx,ty,tz);controls.update()},
+    props(){return props?{n:props.items.length,down:props.items.reduce((a,i)=>a+i.down,0)}:null},
     info(){const r=renderer.info.render;return {calls:r.calls,triangles:r.triangles,verts:geo.attributes.position.count,tiles:tiles.length}},
     alive(){let n=0;for(let k=0;k<nB;k++)n+=bAlive[k];return n},nB:()=>nB,
     // upload micro-benchmark: re-dirty nb buildings per frame, draw one triangle of the city into a 128x80 canvas
