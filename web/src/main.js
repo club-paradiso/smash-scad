@@ -178,6 +178,19 @@ function placeCrown(t,i,down){
   t.m.instanceMatrix.needsUpdate=true;t.m.instanceColor.needsUpdate=true}
 function buildCanopy(cc){
   const geo0=domeGeometry(),mat=new THREE.MeshLambertMaterial(),by=new Map();
+  // Leaf clumps: brightness noise in the crown's own unit space plus a darker underside, so the 16-triangle dome
+  // reads as foliage instead of a flat lump. Colour stays the measured aerial colour; only its shading varies.
+  mat.onBeforeCompile=sh=>{
+    sh.vertexShader='varying vec3 vLeaf;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvLeaf=position;');
+    sh.fragmentShader=`varying vec3 vLeaf;
+float lh(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+float ln(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(mix(lh(i),lh(i+vec3(1,0,0)),f.x),mix(lh(i+vec3(0,1,0)),lh(i+vec3(1,1,0)),f.x),f.y),
+             mix(mix(lh(i+vec3(0,0,1)),lh(i+vec3(1,0,1)),f.x),mix(lh(i+vec3(0,1,1)),lh(i+vec3(1,1,1)),f.x),f.y),f.z);}
+`+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+float lf=ln(vLeaf*4.)*.65+ln(vLeaf*9.)*.35;
+diffuseColor.rgb*=mix(.72,1.18,lf)*mix(.7,1.,smoothstep(-.6,.6,vLeaf.y));`)};
+  mat.customProgramCacheKey=()=>'canopy-leaf';
   for(const q of cc){const k=Math.floor((q[1]+TILE_OFF)/TILE)*1000+Math.floor((q[0]+TILE_OFF)/TILE);if(!by.has(k))by.set(k,[]);by.get(k).push(q)}
   for(const c of by.values()){
     const m=new THREE.InstancedMesh(geo0,mat,c.length);m.name='canopy';m.castShadow=true;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -226,7 +239,7 @@ function placeTree(i,fall){ // fall 0 = standing, 1 = knocked flat and charred
 }
 function blastTrees(x,z,r){blastCanopy(x,z,r);if(!trees)return;for(let i=0;i<trees.n;i++)if(!trees.down[i]&&Math.hypot(trees.x[i]-x,trees.z[i]-z)<r){trees.down[i]=1;placeTree(i,1)}}
 function resetTrees(){resetCanopy();if(!trees)return;for(let i=0;i<trees.n;i++)if(trees.down[i]){trees.down[i]=0;placeTree(i,0)}}
-const TILE=400,TILE_OFF=4000,tiles=[];let depthMat=null,aerialRoof=null;
+const TILE=400,TILE_OFF=4000,tiles=[];let depthMat=null,aerialRoof=null,facadeGLSL='';
 const tileOf=k=>Math.floor((bZ[k]+TILE_OFF)/TILE)*1000+Math.floor((bX[k]+TILE_OFF)/TILE);
 function buildCity(D){
   const B=D.b;nB=B.length;
@@ -268,6 +281,12 @@ function buildCity(D){
   geo.computeVertexNormals();
   col=new THREE.BufferAttribute(new Float32Array(nv*3),3);geo.setAttribute('color',col);
   aL=new THREE.BufferAttribute(new Float32Array(nv*3),3);for(let i=0;i<nv;i++)aL.array[i*3]=1;geo.setAttribute('aL',aL);
+  // Facade attribute for the wall shader: x = 0 at the wall foot .. 1 at its top (from the shade ramp .78..1), y = the
+  // building's base height (minH), z = a per-building hash for window rhythm. Roof vertices get x = -1 (no facade).
+  const aW=new Float32Array(nv*3);
+  for(let k=0;k<nB;k++){const mh=B[k][4],hs=((k*2654435761>>>0)%997)/997;
+    for(let v=vStart[k],e=v+vCount[k];v<e;v++){const s=shade[v];aW[v*3]=s>0?(s-.78)/.22:-1;aW[v*3+1]=mh;aW[v*3+2]=hs}}
+  geo.setAttribute('aWall',new THREE.BufferAttribute(aW,3));
   faceB=Uint16Array.from(FB);
   dirtyC.bind(col);dirtyL.bind(aL);
   for(let k=0;k<nB;k++)paintB(k);
@@ -278,9 +297,46 @@ function buildCity(D){
   // Roof = fragment whose world normal points up (y > .35); its colour = photo pixel straight below x multiplier.
   // Until a tile's photo arrives (or if it never does) roofs use a neutral grey instead.
   aerialRoof=uni=>sh=>{collapse(sh);Object.assign(sh.uniforms,uni);
-    sh.vertexShader='varying vec3 vAerW;varying float vAerNy;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvAerW=(modelMatrix*vec4(position,1.)).xyz;vAerNy=normalize((modelMatrix*vec4(objectNormal,0.)).xyz).y;');
-    sh.fragmentShader='uniform sampler2D uAer;uniform float uAerOn;uniform vec2 uAerO;uniform float uAerS;varying vec3 vAerW;varying float vAerNy;\n'+sh.fragmentShader.replace('#include <color_fragment>',
-      '#include <color_fragment>\nif(abs(vAerNy)>.35){vec3 aer=uAerOn>.5?texture2D(uAer,(vec2(0.,1.)+vec2(1.,-1.)*clamp((vAerW.xz-uAerO)/uAerS,0.,1.))).rgb*1.12:vec3(.6,.58,.55);diffuseColor.rgb*=aer;}')};
+    sh.vertexShader='attribute vec3 aWall;varying vec3 vAerW;varying float vAerNy;varying vec3 vFacP;varying vec3 vFacW;varying vec2 vFacN;varying float vFacD;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvAerW=(modelMatrix*vec4(position,1.)).xyz;vAerNy=normalize((modelMatrix*vec4(objectNormal,0.)).xyz).y;vFacP=position;vFacW=aWall;vFacN=objectNormal.xz;').replace('#include <project_vertex>','#include <project_vertex>\nvFacD=-mvPosition.z;');
+    sh.fragmentShader=facadeGLSL+'uniform sampler2D uAer;uniform float uAerOn;uniform vec2 uAerO;uniform float uAerS;varying vec3 vAerW;varying float vAerNy;\n'+sh.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\nif(abs(vAerNy)>.35){vec3 aer=uAerOn>.5?texture2D(uAer,(vec2(0.,1.)+vec2(1.,-1.)*clamp((vAerW.xz-uAerO)/uAerS,0.,1.))).rgb*1.12:vec3(.6,.58,.55);diffuseColor.rgb*=aer;}\nelse diffuseColor.rgb*=facade();')};
+  // Procedural facade, drawn on walls only (no new geometry): floor bands, windows, a cornice under the roof line and
+  // a darker plinth at the foot. This is a generic look, not measured data: window positions are NOT real; the pattern
+  // only uses each wall's real height (lidar/OSM) to place floors. It follows the uncollapsed position, so windows stay
+  // on a falling building, and fades out with distance (and where a window would be under ~3 px) to avoid shimmer.
+  facadeGLSL=`varying vec3 vFacP;varying vec3 vFacW;varying vec2 vFacN;varying float vFacD;
+float fBox(float x,float a,float b,float w){return smoothstep(a-w,a+w,x)-smoothstep(b-w,b+w,x);}
+vec3 facade(){
+  if(vFacW.x<0.)return vec3(1.);
+  float h=vFacP.y-vFacW.y,H=h/max(vFacW.x,.002);           // height above the wall foot, local wall height
+  vec2 n=normalize(vFacN+1e-5);float u=dot(vFacP.xz,vec2(-n.y,n.x)); // distance along the wall
+  float hs=vFacW.z,per=2.6+hs*1.6,wf=.42+fract(hs*7.)*.16;  // window spacing and width per building
+  float g=H>7.?4.2:3.3,fl=3.3;                              // taller ground floor on bigger buildings
+  float aa=max(fwidth(u),fwidth(h))*1.2;
+  float fade=(1.-smoothstep(380.,900.,vFacD))*(1.-smoothstep(per*.12,per*.3,fwidth(u)));
+  vec3 m=vec3(1.);
+  m*=mix(.86,1.,smoothstep(.0,.55,h));                      // plinth
+  if(H>2.4){
+    float c=fBox(h,H-.45,H+1.,aa);m*=mix(1.,.8,c);          // cornice shadow line
+    m*=mix(1.,1.06,fBox(h,H-.75,H-.45,aa));                 // lighter frieze under it
+  }
+  if(H>2.4&&fade>.001){
+    float top=H-.9,inF,fh,f0;
+    if(h<g&&H>7.){f0=0.;fh=g;inF=h;}else{float hh=H>7.?h-g:h;f0=floor(hh/fl);fh=fl;inF=hh-f0*fl;}
+    bool gf=h<g&&H>7.;
+    float lo=gf?.6:fh*.3,hi=gf?fh-.55:fh*.8;
+    float cu=fract(u/per+.5)*per-per*.5;                    // centred cell coordinate
+    float hw=per*(gf?.36:wf*.5);
+    float win=fBox(inF,lo,hi,aa)*fBox(cu,-hw,hw,aa)*step(h,top)*step(.4,h);
+    float sill=fBox(inF,lo-.12,lo,aa)*fBox(cu,-hw-.08,hw+.08,aa)*step(h,top);
+    float band=fBox(inF,-.06,.06,aa)*step(.5,h)*step(h,top)*.5; // faint floor line
+    vec3 glass=mix(vec3(.30,.36,.44),vec3(.46,.53,.60),clamp(inF/fh,0.,1.)); // sky reflection brighter at the top
+    vec3 w=mix(vec3(1.),glass,win);w*=mix(1.,1.12,sill*(1.-win));w*=mix(1.,.93,band);
+    m*=mix(vec3(1.),w,fade);
+  }
+  return m;
+}
+`;
   // the shadow pass draws with a depth material; give it the same collapse so falling buildings' shadows shrink too
   depthMat=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,side:THREE.DoubleSide});depthMat.onBeforeCompile=collapse;
   city=new THREE.Mesh(geo,mat);buildTiles(order,mat);
@@ -301,10 +357,10 @@ function buildTiles(order,mat){
     const ks=order.slice(i,j),start=vStart[ks[0]],end=vStart[ks[ks.length-1]]+vCount[ks[ks.length-1]];
     const box=new THREE.Box3();for(let q=start;q<end;q++)box.expandByPoint(v.fromBufferAttribute(pos,q));
     const sph=box.getBoundingSphere(new THREE.Sphere());sph.radius+=box.max.y*.25; // room for a collapsing building's lean
-    const g=new THREE.BufferGeometry();for(const n of ['position','normal','color','aL'])g.setAttribute(n,geo.getAttribute(n));
+    const g=new THREE.BufferGeometry();for(const n of ['position','normal','color','aL','aWall'])g.setAttribute(n,geo.getAttribute(n));
     g.setDrawRange(start,end-start);g.boundingSphere=sph;
     const uni={uAer:{value:null},uAerOn:{value:0},uAerO:{value:new THREE.Vector2()},uAerS:{value:1}};
-    const tm=mat.clone();tm.onBeforeCompile=aerialRoof(uni);tm.customProgramCacheKey=()=>'city-aerial';
+    const tm=mat.clone();tm.onBeforeCompile=aerialRoof(uni);tm.customProgramCacheKey=()=>'city-aerial-facade';
     const m=new THREE.Mesh(g,tm);m.matrixAutoUpdate=false;m.castShadow=m.receiveShadow=true;m.customDepthMaterial=depthMat;scene.add(m);
     tiles.push({m,g,sph,key,uni});
     i=j}
