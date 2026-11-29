@@ -46,6 +46,7 @@ npm run data:lidar                         # 라이다 받기(약 360MB) + 높�
 | 노드(태그 포함)·웨이·릴레이 병합 | `tools/parse_osm.py` | `data/raw.json` (git 제외) |
 | 도로·공원·물·강 + 주변 요소(나무, 보도, 철도, 부두, 가로수 줄, 주차장·경기장·수영장·놀이터·묘지·화단) | `tools/build_ground.py` | `data/ground.json` (git 제외) |
 | 건물 + 3D 태그 (+ 라이다 높이가 있으면 반영) | `tools/build_buildings.py` | `web/public/scad-savannah.json`, `data/footprints.json` (git 제외) |
+| 거리 소품·울타리·모스 대상 수관 (건물 데이터는 그대로) | `tools/build_props.py` | `web/public/scad-savannah.json`의 `pr`, `fn`, `mo` |
 | USGS 3DEP 라이다 다운로드 | `tools/lidar_fetch.py` | `data/lidar/*.laz` (약 360MB, git 제외) |
 | 라이다로 건물·나무 높이 측정 | `tools/lidar_heights.py` | `data/lidar_heights.json` (커밋됨, 66KB) |
 | 라이다로 SCAD 건물 형태 측정 | `tools/lidar_roofs.py` | `data/lidar_roofs.json` (커밋됨, 약 730KB) |

@@ -71,3 +71,17 @@ test('lidar tree crowns: measured sizes, green photo colour, not on buildings', 
     assert.ok(2 * G - R - B >= 15, `colour ${R},${G},${B}`);
   }
 });
+
+test('street props, fences and mossy crowns come from OSM positions (tools/build_props.py)', () => {
+  for (const k of ['pr', 'fn', 'mo']) assert.ok(Array.isArray(D[k]), k);
+  for (const [k, x, z, h, dir] of D.pr) {
+    assert.ok([0, 1, 2, 3, 4, 5].includes(k), String(k));
+    assert.ok(Math.abs(x) < 5000 && Math.abs(z) < 5000, `${x},${z}`);
+    assert.ok(h >= 0 && h < 60, String(h)); assert.ok(dir === -1 || (dir >= 0 && dir <= 360), String(dir));
+  }
+  for (const f of D.fn) { assert.ok([0, 1, 2, 3].includes(f[0])); assert.ok(f.length >= 6 && f.length % 2 === 0) }
+  const seen = new Set();
+  for (const i of D.mo) { assert.ok(Number.isInteger(i) && i >= 0 && i < D.cc.length); assert.ok(!seen.has(i)); seen.add(i) }
+  // counts from the 2026-11-29 OSM download; change them with the data, with a reason
+  assert.strictEqual(D.pr.length, 281); assert.strictEqual(D.fn.length, 86); assert.strictEqual(D.mo.length, 1556);
+});

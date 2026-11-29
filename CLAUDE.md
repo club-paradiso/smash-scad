@@ -8,7 +8,7 @@ SCAD 사바나 캠퍼스를 OSM 데이터로 3D화해서 부수는 비공식 팬
 - `web/index.html`: HUD 마크업과 CSS. `<script type="module" src="./src/main.js">`
 - `web/src/main.js`: 게임 전체(three.js 씬, 무기, 점수, 파티클, 사운드). ES 모듈. OrbitControls는 `three/addons/controls/OrbitControls.js`
 - `web/geom.js`: 순수 지오메트리 ES 모듈 `building(THREE, rec)`(default export `SG`도 있음). 게임과 node 테스트 공용
-- `web/public/scad-savannah.json`(v3): `{v:3, b:[건물], r:[도로 [w,flat]], p:[공원], w:[물], river, t:[OSM 나무 [x,z,침엽1,높이,수관반경]], cc:[라이다 수관 [x,z,top,base,r,R,G,B]], tr:[가로수 줄], f:[보도], rl:[철도], pl:[부두 선], a:[[종류,면]], pn:[[x,z,이름,면적]]}`. a 종류: 0 주차장, 1 경기장, 2 수영장, 3 놀이터, 4 묘지, 5 부두 데크, 6 화단. 나무 높이 0 = 라이다 측정 없음. `tools/build_buildings.py`가 여기에 쓴다
+- `web/public/scad-savannah.json`(v3): `{v:3, b:[건물], r:[도로 [w,flat]], p:[공원], w:[물], river, t:[OSM 나무 [x,z,침엽1,높이,수관반경]], cc:[라이다 수관 [x,z,top,base,r,R,G,B]], tr:[가로수 줄], f:[보도], rl:[철도], pl:[부두 선], a:[[종류,면]], pn:[[x,z,이름,면적]]}`. a 종류: 0 주차장, 1 경기장, 2 수영장, 3 놀이터, 4 묘지, 5 부두 데크, 6 화단. `pr`(소품 [종류,x,z,높이 태그,방향 태그], 종류 0 가로등 1 벤치 2 분수 3 기념비·기념물 4 신호등 5 볼라드), `fn`(울타리 [종류,높이 태그,면], 0 울타리 1 담장 2 생울타리 3 옹벽), `mo`(공원·광장 안 라이다 수관 번호)는 `tools/build_props.py`가 건물을 건드리지 않고 덧붙인다. 나무 높이 0 = 라이다 측정 없음. `tools/build_buildings.py`가 여기에 쓴다
 - 라이다: `tools/lidar_fetch.py`(USGS 3DEP `GA_Statewide_B5_2018`, S3 EPT) → `tools/lidar_heights.py` → `data/lidar_heights.json`, `tools/lidar_roofs.py` → `data/lidar_roofs.json`(실측 형태, 둘 다 커밋됨). 공용 로더는 `tools/lidar_common.py`. 파이썬 의존성은 `tools/requirements.txt`. 방법과 검증은 README "라이다 높이"
 - `tools/`: OSM 타일 다운로드 → 파싱 → 지면 레이어 → 건물 빌드
 - `tools/perf/`: `measure.mjs`(성능 측정), `shots.mjs`(비교 캡처), `upload_ranges.mjs`, `lod_stats.mjs`. 결과와 방법은 `docs/perf.md`, 원자료는 `docs/perf-data/`
@@ -35,6 +35,8 @@ SCAD 사바나 캠퍼스를 OSM 데이터로 3D화해서 부수는 비공식 팬
 - 항공사진: USDA NAIP 2023(공개 데이터, `tools/naip_fetch.py` → `tools/naip_tiles.py` → `web/public/aerial/t_<ix>_<iz>.jpg`, 건물 타일 56장, 400m + 겹침 60m, 3.0MB). 땅은 타일마다 사진 평면(y=0.14, 가까운 타일부터 4장씩 로드, 오기 전에는 벡터 지면). 지붕은 건물 타일 재질이 같은 사진을 위에서 투영(`aerialRoof`: 월드 법선 y>0.35인 면 = 지붕). 정점 색은 곱하는 값: 일반 흰색, SCAD 노란 기운, 피해·페인트도 곱해짐
 - 건물 색: 벽은 모든 건물이 같은 중립 석재·스투코 범위(실제 외벽 색 데이터 없음). SCAD는 지붕 사진에 노란 기운 + 이름표로 표시
 - 벽 외관(절차적, 데이터 아님): `aWall` 정점 속성(x: 벽 아래 0~위 1, y: minH, z: 건물별 해시, 지붕은 x=-1)으로 셰이더 `facade()`가 층 띠·창문·처마 그림자·기단을 그린다. 창문 위치는 실제가 아니고 벽의 실제 높이(라이다/OSM)로 층만 나눈다. 높이 7m 넘는 건물은 1층을 4.2m 상점층으로. 무너지기 전 좌표를 따라가서 쓰러지는 건물에도 붙어 있고, 380~900m에서 흐려지며 창 하나가 약 3px 아래면 꺼진다(깜빡임 방지). 새 지오메트리 없음
+- 거리 소품·울타리: OSM에 찍힌 위치에만 놓는다(추측 배치 없음). 모델은 종류별 일반형이고, 높이·방향은 태그가 있을 때만 반영. 소품은 폭발에 숨고 복구 버튼으로 돌아온다. 울타리는 높이 태그가 없으면 종류별 대표 높이
+- 스패니시 모스: `mo` 수관(1,556그루)에 가닥 7개씩(InstancedMesh, 수관 타일별). 라이다는 수종을 모르므로 데이터가 아닌 분위기 표현이다. 수관과 함께 숨김·쓰러짐
 - 라이다 수관 재질: 돔의 단위 좌표에서 3D 값 노이즈로 잎 덩어리 명암(×0.72~1.18)과 아래쪽 어둡게. 색은 항공사진 실측값 그대로
 - 라이다 수관 15,810그루(`cc`: [x,z,top,base,radius,r,g,b], `tools/lidar_canopy.py` → `data/lidar_canopy.json`): 16면 돔 InstancedMesh를 400m 타일별로(컬링). 크기는 실측, 색은 2023 항공사진. 폭발에 쓰러지고 복구 버튼으로 선다. 해상도 1·그림자 끔에서도 평균 45ms를 넘으면 자동으로 숨김, `?trees=0/1`로 강제
 - OSM 나무는 라이다 수관 안에 있는 것을 뺀 213그루만 InstancedMesh 3개(활엽 수관, 침엽 원뿔, 줄기)로. 폭발에 쓰러지고 복구 버튼으로 선다
